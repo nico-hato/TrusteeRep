@@ -172,8 +172,8 @@
   (match (map-get? agents { agent: agent })
     data
       (let (
-        (total     (get total-escrows data))
-        (completed (get completed data))
+        (total         (get total-escrows data))
+        (completed     (get completed data))
         (dispute-count (get disputed data))
         (lost          (get disputes-lost data))
         ;; Completion-rate component mapped to 0-500
@@ -278,14 +278,14 @@
       data
         (map-set agents { agent: agent }
           (merge data { total-escrows: (+ (get total-escrows data) u1) }))
-      false)
+      true)
     (map-set escrows { escrow-id: escrow-id }
       {
         agent:       agent,
         buyer:       tx-sender,
         seller:      seller,
         amount:      amount,
-        created-at:  block-height,
+        created-at:  stacks-block-height,
         resolved-at: u0,
         status:      "open"
       })
@@ -306,14 +306,14 @@
           ERR-NOT-PARTICIPANT)
         (let ((agent (get agent escrow)))
           (map-set escrows { escrow-id: escrow-id }
-            (merge escrow { status: "completed", resolved-at: block-height }))
+            (merge escrow { status: "completed", resolved-at: stacks-block-height }))
           (match (map-get? agents { agent: agent })
             data
               (begin
                 (map-set agents { agent: agent }
                   (merge data { completed: (+ (get completed data) u1) }))
                 (recalculate-score agent (get-avg-rating agent)))
-            false))
+            u0))
         (ok true))
     ERR-ESCROW-NOT-FOUND
   )
@@ -331,12 +331,12 @@
           ERR-NOT-PARTICIPANT)
         (let ((agent (get agent escrow)))
           (map-set escrows { escrow-id: escrow-id }
-            (merge escrow { status: "cancelled", resolved-at: block-height }))
+            (merge escrow { status: "cancelled", resolved-at: stacks-block-height }))
           (match (map-get? agents { agent: agent })
             data
               (map-set agents { agent: agent }
                 (merge data { cancelled: (+ (get cancelled data) u1) }))
-            false))
+            true))
         (ok true))
     ERR-ESCROW-NOT-FOUND
   )
@@ -370,14 +370,14 @@
             (get block (map-get? reviewer-last-review { reviewer: tx-sender }))))
         )
           (asserts!
-            (>= block-height (+ last-block REVIEW-COOLDOWN-BLOCKS))
+            (>= stacks-block-height (+ last-block REVIEW-COOLDOWN-BLOCKS))
             ERR-COOLDOWN-ACTIVE)
           (let ((agent (get agent escrow)))
             (map-set reviews
               { escrow-id: escrow-id, reviewer: tx-sender }
-              { rating: rating, submitted-at: block-height, comment-len: u0 })
+              { rating: rating, submitted-at: stacks-block-height, comment-len: u0 })
             (map-set reviewer-last-review { reviewer: tx-sender }
-              { block: block-height })
+              { block: stacks-block-height })
             ;; Update running rating stats and recalculate composite score
             (match (map-get? agent-rating-stats { agent: agent })
               stats
@@ -425,13 +425,13 @@
             data
               (map-set agents { agent: agent }
                 (merge data { disputed: (+ (get disputed data) u1) }))
-            false)
+            true)
           ;; Record the dispute
           (map-set disputes { dispute-id: dispute-id }
             {
               escrow-id:   escrow-id,
               opened-by:   tx-sender,
-              opened-at:   block-height,
+              opened-at:   stacks-block-height,
               arbitrator:  none,
               resolved-at: u0,
               ruling:      "",
@@ -482,31 +482,33 @@
             (map-set disputes { dispute-id: dispute-id }
               (merge dispute
                 { arbitrator:  (some tx-sender),
-                  resolved-at: block-height,
+                  resolved-at: stacks-block-height,
                   ruling:      ruling,
                   fair-ruling: fair }))
             (map-set escrows { escrow-id: escrow-id }
-              (merge escrow { status: "completed", resolved-at: block-height }))
-            (match (map-get? agents { agent: agent })
-              data
-                (let (
-                  (lock-duration
-                    (if agent-won
-                      SCORE-LOCK-BLOCKS
-                      (* DISPUTE-WEIGHT SCORE-LOCK-BLOCKS)))
-                )
-                  (map-set agents { agent: agent }
-                    (merge data
-                      { disputes-won:  (if agent-won
-                                         (+ (get disputes-won data) u1)
-                                         (get disputes-won data)),
-                        disputes-lost: (if agent-won
-                                         (get disputes-lost data)
-                                         (+ (get disputes-lost data) u1)),
-                        score-locked-until: (+ block-height lock-duration) }))
-                  (recalculate-score agent (get-avg-rating agent)))
-              false)
-            (ok true)))
+              (merge escrow { status: "completed", resolved-at: stacks-block-height }))
+            ;; Update agent stats and recalculate score, discarding the uint result
+            (begin
+              (match (map-get? agents { agent: agent })
+                data
+                  (let (
+                    (lock-duration
+                      (if agent-won
+                        SCORE-LOCK-BLOCKS
+                        (* DISPUTE-WEIGHT SCORE-LOCK-BLOCKS)))
+                  )
+                    (map-set agents { agent: agent }
+                      (merge data
+                        { disputes-won:  (if agent-won
+                                           (+ (get disputes-won data) u1)
+                                           (get disputes-won data)),
+                          disputes-lost: (if agent-won
+                                           (get disputes-lost data)
+                                           (+ (get disputes-lost data) u1)),
+                          score-locked-until: (+ stacks-block-height lock-duration) }))
+                    (recalculate-score agent (get-avg-rating agent)))
+                u0)
+              (ok true))))
       ERR-DISPUTE-NOT-FOUND
     )
   )
@@ -530,7 +532,7 @@
       data
         (begin
           (asserts!
-            (>= block-height (get score-locked-until data))
+            (>= stacks-block-height (get score-locked-until data))
             ERR-SCORE-LOCKED)
           (let (
             (current (get score data))
@@ -541,7 +543,7 @@
             (map-set agents { agent: agent }
               (merge data
                 { score:              clamped,
-                  score-locked-until: (+ block-height SCORE-LOCK-BLOCKS) }))
+                  score-locked-until: (+ stacks-block-height SCORE-LOCK-BLOCKS) }))
             (ok clamped)))
       ERR-NOT-REGISTERED
     )
@@ -558,7 +560,7 @@
       data
         (begin
           (asserts!
-            (>= block-height (get score-locked-until data))
+            (>= stacks-block-height (get score-locked-until data))
             ERR-SCORE-LOCKED)
           (let (
             (current     (get score data))
@@ -570,7 +572,7 @@
             (map-set agents { agent: agent }
               (merge data
                 { score:              decayed,
-                  score-locked-until: (+ block-height SCORE-LOCK-BLOCKS) }))
+                  score-locked-until: (+ stacks-block-height SCORE-LOCK-BLOCKS) }))
             (ok decayed)))
       ERR-NOT-REGISTERED
     )
@@ -631,7 +633,7 @@
 ;; Whether the agent's score is currently locked (true = locked)
 (define-read-only (is-score-locked (agent principal))
   (match (map-get? agents { agent: agent })
-    data (some (< block-height (get score-locked-until data)))
+    data (some (< stacks-block-height (get score-locked-until data)))
     none
   )
 )
